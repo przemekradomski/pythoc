@@ -761,6 +761,28 @@ def emit_c(source: str) -> str:
     return CBackend().generate(analyze(parse(source)))
 
 
+def _find_msvc_compiler(installation_path: str, environment: dict[str, str]) -> str:
+    compiler = shutil.which("cl", path=environment.get("PATH"))
+    if compiler is not None:
+        return compiler
+
+    compiler_paths = list(
+        (Path(installation_path) / "VC" / "Tools" / "MSVC").glob(
+            "*/bin/Hostx64/x64/cl.exe"
+        )
+    )
+    if not compiler_paths:
+        raise LinkerError("Visual Studio C++ tools were found, but cl.exe is not available")
+    compiler_path = max(
+        compiler_paths,
+        key=lambda path: tuple(int(part) for part in path.parents[3].name.split(".")),
+    )
+    environment["PATH"] = os.pathsep.join(
+        (str(compiler_path.parent), environment.get("PATH", ""))
+    )
+    return str(compiler_path)
+
+
 def _find_visual_studio() -> Optional[tuple[str, dict[str, str]]]:
     if sys.platform != "win32":
         return None
@@ -817,9 +839,7 @@ def _find_visual_studio() -> Optional[tuple[str, dict[str, str]]]:
         if separator and key:
             environment[key] = value
 
-    compiler = shutil.which("cl", path=environment.get("PATH"))
-    if compiler is None:
-        raise LinkerError("Visual Studio C++ tools were found, but cl.exe is not available")
+    compiler = _find_msvc_compiler(installation_path, environment)
     return compiler, environment
 
 

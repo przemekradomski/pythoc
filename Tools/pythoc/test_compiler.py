@@ -11,6 +11,7 @@ from Tools.pythoc.compiler import (
     compile_file,
     compile_source,
     emit_c,
+    _find_msvc_compiler,
     lex,
     parse,
 )
@@ -103,6 +104,27 @@ class PythocCompilerTests(unittest.TestCase):
                 output = compile_file(source_path)
             self.assertEqual(output, source_path.with_suffix(".exe"))
             link.assert_called_once()
+
+    def test_finds_msvc_compiler_outside_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            compiler_path = (
+                Path(directory)
+                / "VC"
+                / "Tools"
+                / "MSVC"
+                / "14.51.36231"
+                / "bin"
+                / "Hostx64"
+                / "x64"
+                / "cl.exe"
+            )
+            compiler_path.parent.mkdir(parents=True)
+            compiler_path.touch()
+            environment = {"PATH": ""}
+            with patch("Tools.pythoc.compiler.shutil.which", return_value=None):
+                compiler = _find_msvc_compiler(directory, environment)
+            self.assertEqual(compiler, str(compiler_path))
+            self.assertIn(str(compiler_path.parent), environment["PATH"])
 
     def test_compile_source_reports_missing_linker(self):
         with tempfile.TemporaryDirectory() as directory:
