@@ -29,7 +29,7 @@ class PythocCompilerTests(unittest.TestCase):
             'float ratio = 1.5\n'
             'str text = "Ciąg znaków"\n'
             "char letter = 'A'\n"
-            "bool enabled = true\n"
+            "bool enabled = True\n"
         )
         self.assertIn("int64_t result = (5LL + (2LL * 3LL));", c_source)
         self.assertIn("double ratio = 1.5;", c_source)

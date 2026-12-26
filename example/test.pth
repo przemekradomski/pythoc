@@ -8,7 +8,7 @@ float result2 = c + d
 int result = a + 5
 str text = "This is a string"
 char letter = 'A'
-bool programing_is_borred = false
+bool programing_is_borred = False
 
 print(result)
 print(text)

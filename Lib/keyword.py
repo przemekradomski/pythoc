@@ -55,9 +55,14 @@ kwlist = [
 
 softkwlist = [
     '_',
+    'bool',
     'case',
+    'char',
+    'float',
+    'int',
     'lazy',
     'match',
+    'str',
     'type'
 ]
 

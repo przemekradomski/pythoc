@@ -347,6 +347,24 @@ statement, of a variable or attribute annotation and an optional assignment stat
 
 The difference from normal :ref:`assignment` is that only a single target is allowed.
 
+This CPython fork also accepts declarations with a type name before the
+variable name:
+
+.. code-block:: python
+
+   int count = 5
+   float ratio = 1.25
+   bool enabled = True
+   str label = "ready"
+   char letter = 'A'
+
+These type names (``int``, ``float``, ``bool``, ``str`` and ``char``) are soft
+keywords in this form and remain usable as ordinary identifiers elsewhere. A
+declaration is represented as an annotated assignment (for example,
+``int count = 5`` is equivalent to ``count: int = 5``).
+As with other Python annotations, this syntax does not enforce the declared
+type at runtime.
+
 The assignment target is considered "simple" if it consists of a single
 name that is not enclosed in parentheses.
 For simple assignment targets, if in class or module scope,

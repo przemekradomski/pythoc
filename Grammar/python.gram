@@ -142,6 +142,36 @@ compound_stmt[stmt_ty]:
 
 # NOTE: annotated_rhs may start with 'yield'; yield_expr must start with 'yield'
 assignment[stmt_ty]:
+    | "int" a=NAME '=' b=annotated_rhs {
+        _PyAST_AnnAssign(
+            CHECK(expr_ty, _PyPegen_set_expr_context(p, a, Store)),
+            _PyAST_Name(_PyPegen_new_identifier(p, "int"), Load, EXTRA),
+            b, 1, EXTRA)
+      }
+    | "float" a=NAME '=' b=annotated_rhs {
+        _PyAST_AnnAssign(
+            CHECK(expr_ty, _PyPegen_set_expr_context(p, a, Store)),
+            _PyAST_Name(_PyPegen_new_identifier(p, "float"), Load, EXTRA),
+            b, 1, EXTRA)
+      }
+    | "bool" a=NAME '=' b=annotated_rhs {
+        _PyAST_AnnAssign(
+            CHECK(expr_ty, _PyPegen_set_expr_context(p, a, Store)),
+            _PyAST_Name(_PyPegen_new_identifier(p, "bool"), Load, EXTRA),
+            b, 1, EXTRA)
+      }
+    | "str" a=NAME '=' b=annotated_rhs {
+        _PyAST_AnnAssign(
+            CHECK(expr_ty, _PyPegen_set_expr_context(p, a, Store)),
+            _PyAST_Name(_PyPegen_new_identifier(p, "str"), Load, EXTRA),
+            b, 1, EXTRA)
+      }
+    | "char" a=NAME '=' b=annotated_rhs {
+        _PyAST_AnnAssign(
+            CHECK(expr_ty, _PyPegen_set_expr_context(p, a, Store)),
+            _PyAST_Name(_PyPegen_new_identifier(p, "char"), Load, EXTRA),
+            b, 1, EXTRA)
+      }
     | a=NAME ':' b=expression c=['=' d=annotated_rhs { d }] {
         CHECK_VERSION(
             stmt_ty,

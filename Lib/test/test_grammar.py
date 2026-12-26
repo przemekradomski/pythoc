@@ -1,6 +1,7 @@
 # Python test set -- part 1, grammar.
 # This just tests whether the parser accepts them all.
 
+import ast
 import annotationlib
 import inspect
 import unittest
@@ -299,6 +300,27 @@ class GrammarTests(unittest.TestCase):
         [list][0]: type
         my_lst[one()-1]: int = 5
         self.assertEqual(my_lst, [5])
+
+    def test_c_style_typed_declarations(self):
+        source = (
+            "int count = 5\n"
+            "float ratio = 1.25\n"
+            "bool enabled = True\n"
+            "str label = 'ready'\n"
+            "char letter = 'A'\n"
+        )
+        module = ast.parse(source)
+        self.assertEqual(
+            [node.annotation.id for node in module.body],
+            ["int", "float", "bool", "str", "char"],
+        )
+
+        namespace = {}
+        exec(source, namespace)
+        self.assertEqual(
+            [namespace[name] for name in ("count", "ratio", "enabled", "label", "letter")],
+            [5, 1.25, True, "ready", "A"],
+        )
 
     def test_var_annot_syntax_errors(self):
         # parser pass

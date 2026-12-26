@@ -29,7 +29,7 @@ class LinkerError(PythocError):
     pass
 
 
-KEYWORDS = {"int", "float", "str", "char", "bool", "print", "true", "false"}
+KEYWORDS = {"int", "float", "str", "char", "bool", "print", "true", "false", "True", "False"}
 SINGLE_CHAR_TOKENS = {"(", ")", "{", "}", "[", "]", ";", ",", "+", "-", "*", "/", "%", "=", "<", ">", "!"}
 
 
@@ -327,10 +327,10 @@ class Parser:
             if len(token.text) != 1:
                 raise ParserError(f"char literal must contain one character at line {token.line}")
             return CharExpr(token.text)
-        if token.kind == "KEYWORD" and token.text == "true":
+        if token.kind == "KEYWORD" and token.text in {"true", "True"}:
             self.index += 1
             return BoolExpr(True)
-        if token.kind == "KEYWORD" and token.text == "false":
+        if token.kind == "KEYWORD" and token.text in {"false", "False"}:
             self.index += 1
             return BoolExpr(False)
         if token.kind == "IDENTIFIER":
