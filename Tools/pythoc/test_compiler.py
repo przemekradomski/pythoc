@@ -1,0 +1,80 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from Tools.pythoc.compiler import (
+    LexerError,
+    LinkerError,
+    ParserError,
+    SemanticError,
+    compile_source,
+    emit_c,
+    lex,
+    parse,
+)
+
+
+class PythocCompilerTests(unittest.TestCase):
+    def test_lexes_types_strings_and_numbers(self):
+        tokens = lex('int value = 5\nstr text = "Ciąg znaków"\n')
+        kinds = [token.kind for token in tokens]
+        self.assertIn("KEYWORD", kinds)
+        self.assertIn("INTEGER", kinds)
+        self.assertIn("STRING", kinds)
+
+    def test_emits_c_for_basic_program(self):
+        c_source = emit_c(
+            'int result = 5 + 2 * 3\n'
+            'float ratio = 1.5\n'
+            'str text = "Ciąg znaków"\n'
+            "char letter = 'A'\n"
+            "bool enabled = true\n"
+        )
+        self.assertIn("int64_t result = (5LL + (2LL * 3LL));", c_source)
+        self.assertIn("double ratio = 1.5;", c_source)
+        self.assertIn('const char * text = "Ciąg znaków";', c_source)
+        self.assertIn("char letter = 'A';", c_source)
+        self.assertIn("bool enabled = true;", c_source)
+
+    def test_rejects_undeclared_assignment(self):
+        with self.assertRaisesRegex(SemanticError, "undeclared"):
+            emit_c("missing = 1")
+
+    def test_rejects_duplicate_declaration(self):
+        with self.assertRaisesRegex(SemanticError, "already declared"):
+            emit_c("int value = 1\nint value = 2")
+
+    def test_rejects_malformed_statement(self):
+        with self.assertRaises(ParserError):
+            parse("int value 5")
+
+    def test_rejects_unterminated_string(self):
+        with self.assertRaises(LexerError):
+            lex('str value = "unfinished')
+
+    def test_emit_c_does_not_require_native_compiler(self):
+        c_source = emit_c("int answer = 40 + 2\n")
+        self.assertIn("int main(void)", c_source)
+
+    def test_print_and_include_are_emitted(self):
+        c_source = emit_c('#include "custom.h"\nint answer = 42\nprint(answer)\n')
+        self.assertIn('#include "custom.h"', c_source)
+        self.assertIn('printf("%" PRId64 "\\n", answer);', c_source)
+
+    def test_utf8_bom_is_ignored(self):
+        c_source = emit_c('\ufeffint answer = 42\n')
+        self.assertIn("int64_t answer = 42LL;", c_source)
+
+    def test_compile_source_reports_missing_linker(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "program.exe"
+            try:
+                compile_source("int answer = 42\n", output=output)
+            except LinkerError as error:
+                self.assertIn("native C linker/compiler", str(error))
+            else:
+                self.assertFalse(output.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
