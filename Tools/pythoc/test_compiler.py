@@ -38,6 +38,34 @@ class PythocCompilerTests(unittest.TestCase):
         self.assertIn("char letter = 'A';", c_source)
         self.assertIn("bool enabled = true;", c_source)
 
+    def test_emits_recursive_function(self):
+        source = (
+            "int fibonacci(int n) {\n"
+            "    if (n <= 1) {\n"
+            "        return n;\n"
+            "    }\n"
+            "    return fibonacci(n - 1) + fibonacci(n - 2);\n"
+            "}\n"
+            "print(fibonacci(10))\n"
+        )
+        c_source = emit_c(source)
+        self.assertIn("int64_t fibonacci(int64_t n);", c_source)
+        self.assertIn("if ((n <= 1LL)) {", c_source)
+        self.assertIn(
+            "return (fibonacci((n - 1LL)) + fibonacci((n - 2LL)));",
+            c_source,
+        )
+        self.assertIn('printf("%" PRId64 "\\n", fibonacci(10LL));', c_source)
+
+    def test_rejects_undeclared_function(self):
+        with self.assertRaisesRegex(SemanticError, "undeclared function"):
+            emit_c("int result = missing(1)\n")
+
+    def test_rejects_function_argument_type_mismatch(self):
+        source = 'int identity(int value) { return value; }\nint result = identity("wrong")\n'
+        with self.assertRaisesRegex(SemanticError, "expects int, got str"):
+            emit_c(source)
+
     def test_rejects_undeclared_assignment(self):
         with self.assertRaisesRegex(SemanticError, "undeclared"):
             emit_c("missing = 1")

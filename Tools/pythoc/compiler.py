@@ -29,7 +29,12 @@ class LinkerError(PythocError):
     pass
 
 
-KEYWORDS = {"int", "float", "str", "char", "bool", "print", "true", "false", "True", "False"}
+KEYWORDS = {
+    "int", "float", "str", "char", "bool",
+    "print", "if", "else", "return",
+    "true", "false", "True", "False",
+}
+MULTI_CHAR_TOKENS = ("<=", ">=", "==", "!=")
 SINGLE_CHAR_TOKENS = {"(", ")", "{", "}", "[", "]", ";", ",", "+", "-", "*", "/", "%", "=", "<", ">", "!"}
 
 
@@ -127,6 +132,15 @@ class Lexer:
                 kind = "CHAR" if quote == "'" else "STRING"
                 tokens.append(Token(kind, "".join(value), line, column))
                 continue
+            operator = next(
+                (value for value in MULTI_CHAR_TOKENS if self.source.startswith(value, self.index)),
+                None,
+            )
+            if operator is not None:
+                tokens.append(Token("SYMBOL", operator, self.line, self.column))
+                for _ in operator:
+                    self._advance()
+                continue
             if char in SINGLE_CHAR_TOKENS:
                 tokens.append(Token("SYMBOL", char, self.line, self.column))
                 self._advance()
@@ -187,6 +201,13 @@ class BinaryExpr:
 
 
 @dataclass
+class CallExpr:
+    name: str
+    arguments: list[object]
+    result_type: Optional[str] = None
+
+
+@dataclass
 class VarDecl:
     type_name: str
     name: str
@@ -202,6 +223,26 @@ class Assignment:
 @dataclass
 class PrintStmt:
     value: object
+
+
+@dataclass
+class ReturnStmt:
+    value: object
+
+
+@dataclass
+class IfStmt:
+    condition: object
+    body: list[object]
+    else_body: list[object]
+
+
+@dataclass
+class FunctionDecl:
+    return_type: str
+    name: str
+    parameters: list[tuple[str, str]]
+    body: list[object]
 
 
 @dataclass
@@ -256,21 +297,46 @@ class Parser:
                     nodes.append(Include(include_syntax))
                 else:
                     raise ParserError(f"unsupported preprocessor directive: {directive}")
-            elif self.current().kind == "KEYWORD" and self.current().text in {"int", "float", "str", "char", "bool"}:
-                nodes.append(self._parse_declaration())
-            elif self.current().kind == "KEYWORD" and self.current().text == "print":
-                nodes.append(self._parse_print())
-            elif self.current().kind == "IDENTIFIER":
-                nodes.append(self._parse_assignment())
             else:
-                token = self.current()
-                raise ParserError(f"unexpected {token.text!r} at line {token.line}, column {token.column}")
+                nodes.append(self._parse_statement())
             self._skip_separators()
         return Program(nodes)
 
-    def _parse_declaration(self) -> VarDecl:
-        type_name = self.current().text
+    def _parse_statement(self) -> object:
+        token = self.current()
+        if token.kind == "KEYWORD" and token.text in {"int", "float", "str", "char", "bool"}:
+            if self._peek().kind == "IDENTIFIER" and self._peek(2).text == "(":
+                return self._parse_function()
+            return self._parse_declaration()
+        if token.kind == "KEYWORD" and token.text == "print":
+            return self._parse_print()
+        if token.kind == "KEYWORD" and token.text == "if":
+            return self._parse_if()
+        if token.kind == "KEYWORD" and token.text == "return":
+            return self._parse_return()
+        if token.kind == "IDENTIFIER":
+            return self._parse_assignment()
+        raise ParserError(f"unexpected {token.text!r} at line {token.line}, column {token.column}")
+
+    def _parse_function(self) -> FunctionDecl:
+        return_type = self.current().text
         self.index += 1
+        name = self._expect_identifier()
+        self._expect_symbol("(")
+        parameters: list[tuple[str, str]] = []
+        if not self._match_symbol(")"):
+            while True:
+                parameter_type = self._expect_type()
+                parameter_name = self._expect_identifier()
+                parameters.append((parameter_type, parameter_name))
+                if self._match_symbol(")"):
+                    break
+                self._expect_symbol(",")
+        body = self._parse_block()
+        return FunctionDecl(return_type, name, parameters, body)
+
+    def _parse_declaration(self) -> VarDecl:
+        type_name = self._expect_type()
         name = self._expect_identifier()
         self._expect_symbol("=")
         value = self._parse_expression()
@@ -292,8 +358,47 @@ class Parser:
         self._end_statement()
         return PrintStmt(value)
 
+    def _parse_return(self) -> ReturnStmt:
+        self.index += 1
+        value = self._parse_expression()
+        self._end_statement()
+        return ReturnStmt(value)
+
+    def _parse_if(self) -> IfStmt:
+        self.index += 1
+        self._expect_symbol("(")
+        condition = self._parse_expression()
+        self._expect_symbol(")")
+        body = self._parse_block()
+        self._skip_separators()
+        else_body: list[object] = []
+        if self.current().kind == "KEYWORD" and self.current().text == "else":
+            self.index += 1
+            else_body = self._parse_block()
+        return IfStmt(condition, body, else_body)
+
+    def _parse_block(self) -> list[object]:
+        self._expect_symbol("{")
+        statements: list[object] = []
+        self._skip_separators()
+        while not (self.current().kind == "SYMBOL" and self.current().text == "}"):
+            if self.current().kind == "EOF":
+                token = self.current()
+                raise ParserError(f"expected '}}' at line {token.line}, column {token.column}")
+            statements.append(self._parse_statement())
+            self._skip_separators()
+        self._expect_symbol("}")
+        return statements
+
     def _parse_expression(self) -> object:
-        return self._parse_additive()
+        left = self._parse_additive()
+        if self.current().kind == "SYMBOL" and self.current().text in {
+            "<", "<=", ">", ">=", "==", "!=",
+        }:
+            operator = self.current().text
+            self.index += 1
+            return BinaryExpr(operator, left, self._parse_additive())
+        return left
 
     def _parse_additive(self) -> object:
         left = self._parse_multiplicative()
@@ -335,6 +440,15 @@ class Parser:
             return BoolExpr(False)
         if token.kind == "IDENTIFIER":
             self.index += 1
+            if self._match_symbol("("):
+                arguments: list[object] = []
+                if not self._match_symbol(")"):
+                    while True:
+                        arguments.append(self._parse_expression())
+                        if self._match_symbol(")"):
+                            break
+                        self._expect_symbol(",")
+                return CallExpr(token.text, arguments)
             return NameExpr(token.text)
         if self._match_symbol("("):
             expression = self._parse_expression()
@@ -346,6 +460,13 @@ class Parser:
         token = self.current()
         if token.kind != "IDENTIFIER":
             raise ParserError(f"expected identifier at line {token.line}, column {token.column}")
+        self.index += 1
+        return token.text
+
+    def _expect_type(self) -> str:
+        token = self.current()
+        if token.kind != "KEYWORD" or token.text not in {"int", "float", "str", "char", "bool"}:
+            raise ParserError(f"expected type name at line {token.line}, column {token.column}")
         self.index += 1
         return token.text
 
@@ -367,43 +488,123 @@ class Parser:
 class SemanticAnalyzer:
     def __init__(self):
         self.symbols: dict[str, str] = {}
+        self.functions: dict[str, tuple[str, list[str]]] = {}
 
     def analyze(self, program: Program) -> Program:
         for node in program.nodes:
-            if isinstance(node, VarDecl):
-                if node.name in self.symbols:
-                    raise SemanticError(f"variable {node.name!r} is already declared")
-                expression_type = self._expression_type(node.value)
-                if not self._types_compatible(node.type_name, expression_type):
-                    raise SemanticError(
-                        f"cannot initialize {node.type_name} {node.name} with {expression_type}"
-                    )
-                self.symbols[node.name] = node.type_name
-            elif isinstance(node, Assignment):
-                if node.name not in self.symbols:
-                    raise SemanticError(f"use of undeclared variable {node.name!r}")
-                expression_type = self._expression_type(node.value)
-                if not self._types_compatible(self.symbols[node.name], expression_type):
-                    raise SemanticError(
-                        f"cannot assign {expression_type} to {self.symbols[node.name]} {node.name}"
-                    )
-            elif isinstance(node, PrintStmt):
-                self._expression_type(node.value)
+            if isinstance(node, FunctionDecl):
+                if node.name in self.functions:
+                    raise SemanticError(f"function {node.name!r} is already declared")
+                self.functions[node.name] = (
+                    node.return_type,
+                    [type_name for type_name, _ in node.parameters],
+                )
+        for node in program.nodes:
+            if isinstance(node, FunctionDecl):
+                self._analyze_function(node)
+            elif not isinstance(node, Include):
+                self._analyze_statement(node, self.symbols, None)
         return program
 
-    def _expression_type(self, expression: object) -> str:
-        if hasattr(expression, "result_type"):
-            if isinstance(expression, NameExpr):
-                if expression.name not in self.symbols:
-                    raise SemanticError(f"use of undeclared variable {expression.name!r}")
-                expression.result_type = self.symbols[expression.name]
-            elif isinstance(expression, BinaryExpr):
-                left = self._expression_type(expression.left)
-                right = self._expression_type(expression.right)
-                if left not in {"int", "float"} or right not in {"int", "float"}:
-                    raise SemanticError("arithmetic operators require numeric operands")
-                expression.result_type = "float" if "float" in {left, right} else "int"
+    def _analyze_function(self, function: FunctionDecl) -> None:
+        scope: dict[str, str] = {}
+        for type_name, name in function.parameters:
+            if name in scope:
+                raise SemanticError(f"parameter {name!r} is already declared")
+            scope[name] = type_name
+        for statement in function.body:
+            self._analyze_statement(statement, scope, function.return_type)
+
+    def _analyze_statement(
+        self,
+        node: object,
+        scope: dict[str, str],
+        return_type: Optional[str],
+    ) -> None:
+        if isinstance(node, VarDecl):
+            if node.name in scope or (scope is self.symbols and node.name in self.functions):
+                raise SemanticError(f"variable {node.name!r} is already declared")
+            expression_type = self._expression_type(node.value, scope)
+            if not self._types_compatible(node.type_name, expression_type):
+                raise SemanticError(
+                    f"cannot initialize {node.type_name} {node.name} with {expression_type}"
+                )
+            scope[node.name] = node.type_name
+        elif isinstance(node, Assignment):
+            if node.name not in scope:
+                raise SemanticError(f"use of undeclared variable {node.name!r}")
+            expression_type = self._expression_type(node.value, scope)
+            if not self._types_compatible(scope[node.name], expression_type):
+                raise SemanticError(
+                    f"cannot assign {expression_type} to {scope[node.name]} {node.name}"
+                )
+        elif isinstance(node, PrintStmt):
+            self._expression_type(node.value, scope)
+        elif isinstance(node, ReturnStmt):
+            if return_type is None:
+                raise SemanticError("return statement outside a function")
+            expression_type = self._expression_type(node.value, scope)
+            if not self._types_compatible(return_type, expression_type):
+                raise SemanticError(f"cannot return {expression_type} from {return_type} function")
+        elif isinstance(node, IfStmt):
+            condition_type = self._expression_type(node.condition, scope)
+            if condition_type != "bool":
+                raise SemanticError("if condition must have type bool")
+            self._analyze_block(node.body, scope, return_type)
+            self._analyze_block(node.else_body, scope, return_type)
+        elif isinstance(node, FunctionDecl):
+            raise SemanticError("nested function declarations are not supported")
+
+    def _analyze_block(
+        self,
+        statements: list[object],
+        parent_scope: dict[str, str],
+        return_type: Optional[str],
+    ) -> None:
+        scope = parent_scope.copy()
+        for statement in statements:
+            self._analyze_statement(statement, scope, return_type)
+
+    def _expression_type(self, expression: object, scope: dict[str, str]) -> str:
+        if isinstance(expression, (IntegerExpr, FloatExpr, StringExpr, CharExpr, BoolExpr)):
             return expression.result_type
+        if isinstance(expression, NameExpr):
+            if expression.name not in scope:
+                raise SemanticError(f"use of undeclared variable {expression.name!r}")
+            expression.result_type = scope[expression.name]
+            return expression.result_type
+        if isinstance(expression, BinaryExpr):
+            left = self._expression_type(expression.left, scope)
+            right = self._expression_type(expression.right, scope)
+            if expression.operator in {"<", "<=", ">", ">=", "==", "!="}:
+                if left not in {"int", "float"} or right not in {"int", "float"}:
+                    raise SemanticError("comparison operators require numeric operands")
+                expression.result_type = "bool"
+                return expression.result_type
+            if left not in {"int", "float"} or right not in {"int", "float"}:
+                raise SemanticError("arithmetic operators require numeric operands")
+            if expression.operator == "%" and (left != "int" or right != "int"):
+                raise SemanticError("remainder operator requires int operands")
+            expression.result_type = "float" if "float" in {left, right} else "int"
+            return expression.result_type
+        if isinstance(expression, CallExpr):
+            signature = self.functions.get(expression.name)
+            if signature is None:
+                raise SemanticError(f"use of undeclared function {expression.name!r}")
+            return_type, parameter_types = signature
+            if len(expression.arguments) != len(parameter_types):
+                raise SemanticError(
+                    f"function {expression.name!r} expects {len(parameter_types)} arguments, "
+                    f"got {len(expression.arguments)}"
+                )
+            for argument, parameter_type in zip(expression.arguments, parameter_types):
+                argument_type = self._expression_type(argument, scope)
+                if not self._types_compatible(parameter_type, argument_type):
+                    raise SemanticError(
+                        f"function {expression.name!r} expects {parameter_type}, got {argument_type}"
+                    )
+            expression.result_type = return_type
+            return return_type
         raise SemanticError("unsupported expression in ASAT")
 
     @staticmethod
@@ -435,15 +636,21 @@ class CBackend:
             if isinstance(node, Include):
                 lines.append(f"#include {node.path}")
         lines.append("")
+
+        functions = [node for node in program.nodes if isinstance(node, FunctionDecl)]
+        for function in functions:
+            lines.append(self._function_signature(function) + ";")
+        if functions:
+            lines.append("")
+        for function in functions:
+            lines.extend(self._function_definition(function))
+            lines.append("")
+
         lines.append("int main(void)")
         lines.append("{")
         for node in program.nodes:
-            if isinstance(node, VarDecl):
-                lines.append("    " + self._declaration(node) + ";")
-            elif isinstance(node, Assignment):
-                lines.append(f"    {node.name} = {self._expression(node.value)};")
-            elif isinstance(node, PrintStmt):
-                lines.append("    " + self._print(node.value))
+            if not isinstance(node, (Include, FunctionDecl)):
+                lines.extend(self._emit_statement(node, 4))
         lines.append("    return 0;")
         lines.append("}")
         return "\n".join(lines) + "\n"
@@ -462,6 +669,43 @@ class CBackend:
         c_type = self._c_type(node.type_name)
         return f"{c_type} {node.name} = {self._expression(node.value)}"
 
+    def _function_signature(self, function: FunctionDecl) -> str:
+        parameters = [
+            f"{self._c_type(type_name)} {name}"
+            for type_name, name in function.parameters
+        ]
+        parameter_list = ", ".join(parameters) if parameters else "void"
+        return f"{self._c_type(function.return_type)} {function.name}({parameter_list})"
+
+    def _function_definition(self, function: FunctionDecl) -> list[str]:
+        lines = [self._function_signature(function), "{"]
+        for statement in function.body:
+            lines.extend(self._emit_statement(statement, 4))
+        lines.append("}")
+        return lines
+
+    def _emit_statement(self, node: object, indent: int) -> list[str]:
+        prefix = " " * indent
+        if isinstance(node, VarDecl):
+            return [prefix + self._declaration(node) + ";"]
+        if isinstance(node, Assignment):
+            return [prefix + f"{node.name} = {self._expression(node.value)};"]
+        if isinstance(node, PrintStmt):
+            return [prefix + self._print(node.value)]
+        if isinstance(node, ReturnStmt):
+            return [prefix + f"return {self._expression(node.value)};"]
+        if isinstance(node, IfStmt):
+            lines = [prefix + f"if ({self._expression(node.condition)}) {{"]
+            for statement in node.body:
+                lines.extend(self._emit_statement(statement, indent + 4))
+            if node.else_body:
+                lines.append(prefix + "} else {")
+                for statement in node.else_body:
+                    lines.extend(self._emit_statement(statement, indent + 4))
+            lines.append(prefix + "}")
+            return lines
+        raise PythocError("unsupported ASAT statement")
+
     def _expression(self, expression: object) -> str:
         if isinstance(expression, IntegerExpr):
             return f"{expression.value}LL"
@@ -479,6 +723,9 @@ class CBackend:
             left = self._expression(expression.left)
             right = self._expression(expression.right)
             return f"({left} {expression.operator} {right})"
+        if isinstance(expression, CallExpr):
+            arguments = ", ".join(self._expression(arg) for arg in expression.arguments)
+            return f"{expression.name}({arguments})"
         raise PythocError("unsupported ASAT expression")
 
     def _print(self, expression: object) -> str:
