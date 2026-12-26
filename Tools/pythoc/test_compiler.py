@@ -8,6 +8,7 @@ from Tools.pythoc.compiler import (
     LinkerError,
     ParserError,
     SemanticError,
+    compile_file,
     compile_source,
     emit_c,
     lex,
@@ -65,6 +66,15 @@ class PythocCompilerTests(unittest.TestCase):
     def test_utf8_bom_is_ignored(self):
         c_source = emit_c('\ufeffint answer = 42\n')
         self.assertIn("int64_t answer = 42LL;", c_source)
+
+    def test_compile_file_accepts_pyc_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source_path = Path(directory) / "program.pyc"
+            source_path.write_text("int answer = 42\n", encoding="utf-8")
+            with patch("Tools.pythoc.compiler.link_c") as link:
+                output = compile_file(source_path)
+            self.assertEqual(output, source_path.with_suffix(".exe"))
+            link.assert_called_once()
 
     def test_compile_source_reports_missing_linker(self):
         with tempfile.TemporaryDirectory() as directory:
