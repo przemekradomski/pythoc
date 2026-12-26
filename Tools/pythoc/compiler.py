@@ -1,4 +1,5 @@
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -513,7 +514,69 @@ def emit_c(source: str) -> str:
     return CBackend().generate(analyze(parse(source)))
 
 
-def _find_linker() -> tuple[str, list[str]]:
+def _find_visual_studio() -> Optional[tuple[str, dict[str, str]]]:
+    if sys.platform != "win32":
+        return None
+
+    program_files_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+    vswhere = Path(program_files_x86) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+    if not vswhere.is_file():
+        return None
+
+    query = subprocess.run(
+        [
+            str(vswhere),
+            "-latest",
+            "-products",
+            "*",
+            "-requires",
+            "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+            "-property",
+            "installationPath",
+        ],
+        text=True,
+        capture_output=True,
+    )
+    if query.returncode != 0:
+        details = query.stderr.strip() or query.stdout.strip() or f"exit code {query.returncode}"
+        raise LinkerError(f"could not locate Visual Studio C++ tools:\n{details}")
+    installation_path = query.stdout.strip()
+    if not installation_path:
+        return None
+
+    vsdevcmd = Path(installation_path) / "Common7" / "Tools" / "VsDevCmd.bat"
+    if not vsdevcmd.is_file():
+        raise LinkerError(f"Visual Studio developer command script not found: {vsdevcmd}")
+
+    with tempfile.TemporaryDirectory(prefix="pythoc-vs-") as directory:
+        activation_script = Path(directory) / "activate.bat"
+        activation_script.write_text(
+            f'@echo off\r\ncall "{vsdevcmd}" -arch=x64 >nul\r\n'
+            "if errorlevel 1 exit /b %errorlevel%\r\nset\r\n",
+            encoding="utf-8",
+        )
+        activation = subprocess.run(
+            [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(activation_script)],
+            text=True,
+            capture_output=True,
+        )
+    if activation.returncode != 0:
+        details = activation.stderr.strip() or activation.stdout.strip() or f"exit code {activation.returncode}"
+        raise LinkerError(f"could not initialize the Visual Studio C++ environment:\n{details}")
+
+    environment = os.environ.copy()
+    for line in activation.stdout.splitlines():
+        key, separator, value = line.partition("=")
+        if separator and key:
+            environment[key] = value
+
+    compiler = shutil.which("cl", path=environment.get("PATH"))
+    if compiler is None:
+        raise LinkerError("Visual Studio C++ tools were found, but cl.exe is not available")
+    return compiler, environment
+
+
+def _find_linker() -> tuple[str, list[str], Optional[dict[str, str]]]:
     candidates = (
         ("clang-cl", ["/nologo"]),
         ("cl", ["/nologo"]),
@@ -523,14 +586,18 @@ def _find_linker() -> tuple[str, list[str]]:
     for executable, common_args in candidates:
         path = shutil.which(executable)
         if path:
-            return path, common_args
+            return path, common_args, None
+    visual_studio = _find_visual_studio()
+    if visual_studio is not None:
+        compiler, environment = visual_studio
+        return compiler, ["/nologo"], environment
     raise LinkerError(
         "no native C linker/compiler found (install LLVM clang or MSVC Build Tools)"
     )
 
 
 def link_c(c_source: Path, output: Path) -> None:
-    compiler, common_args = _find_linker()
+    compiler, common_args, environment = _find_linker()
     output = output.resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     compiler_name = Path(compiler).name.lower()
@@ -554,7 +621,13 @@ def link_c(c_source: Path, output: Path) -> None:
         ]
     else:
         arguments = [compiler, *common_args, str(c_source), "-o", str(output)]
-    result = subprocess.run(arguments, text=True, capture_output=True, cwd=c_source.parent)
+    result = subprocess.run(
+        arguments,
+        text=True,
+        capture_output=True,
+        cwd=c_source.parent,
+        env=environment,
+    )
     if result.returncode != 0:
         details = result.stderr.strip() or result.stdout.strip() or f"exit code {result.returncode}"
         raise LinkerError(f"link failed:\n{details}")

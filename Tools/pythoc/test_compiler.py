@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from Tools.pythoc.compiler import (
     LexerError,
@@ -68,12 +69,13 @@ class PythocCompilerTests(unittest.TestCase):
     def test_compile_source_reports_missing_linker(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "program.exe"
-            try:
-                compile_source("int answer = 42\n", output=output)
-            except LinkerError as error:
-                self.assertIn("native C linker/compiler", str(error))
-            else:
-                self.assertFalse(output.exists())
+            with patch(
+                "Tools.pythoc.compiler._find_linker",
+                side_effect=LinkerError("no native C linker/compiler found"),
+            ):
+                with self.assertRaisesRegex(LinkerError, "native C linker/compiler"):
+                    compile_source("int answer = 42\n", output=output)
+            self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

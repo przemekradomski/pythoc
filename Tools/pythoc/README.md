@@ -36,4 +36,4 @@ Generated C can be inspected without linking:
 python -m Tools.pythoc program.pth --emit-c program.c
 ```
 
-A native compiler is required for linking. Pythoc searches for `clang-cl`, `cl`, `clang`, and `gcc`.
+A native compiler is required for linking. Pythoc searches for `clang-cl`, `cl`, `clang`, and `gcc`. On Windows, it also detects Visual Studio C++ Build Tools and initializes their compiler environment automatically.
