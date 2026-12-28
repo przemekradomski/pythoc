@@ -16,7 +16,6 @@
 *.wasm
 *.orig
 *.pyc
-!example/*.pyc
 *.pyd
 *.rej
 *.swp

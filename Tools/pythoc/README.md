@@ -1,38 +1,39 @@
-# Pythoc compiler
+# Pythoc
 
-Pythoc is a small native compiler pipeline in this CPython repository. It supports typed declarations, arithmetic, recursive functions, conditionals, and printing. Its stages are:
+Pythoc is a statically typed, Cython-inspired language that compiles a supported
+`.cpy` source subset to LLVM IR and then uses LLVM Clang to produce a native
+executable. The compiler does not generate C source.
 
-1. character-based lexer;
-2. parser producing an ASAT;
-3. semantic analysis;
-4. C backend;
-5. native linker producing a `.exe`.
+## Supported syntax
 
-## Fibonacci example
-
-```text
-int fibonacci(int n) {
-    if (n <= 1) {
-        return n;
-    }
-    return fibonacci(n - 1) + fibonacci(n - 2);
-}
+```cython
+cdef int fibonacci(int n):
+    if n <= 1:
+        return n
+    return fibonacci(n - 1) + fibonacci(n - 2)
 
 print(fibonacci(10))
 ```
 
-The program prints `55`.
+`cdef` declarations support `int`, `float`, `bool`, `str`, and `char`. The
+current subset also supports typed functions, recursive calls, `if`/`else`,
+arithmetic, comparisons, and `print`.
 
 ## Compile
 
-```powershell
-python -m Tools.pythoc example\fibonacci.pyc -o example\fibonacci.exe
-```
-
-Generated C can be inspected without linking:
+Install LLVM with Clang available as `clang` on `PATH` (on Windows, for
+example, run `winget install --id LLVM.LLVM`), then run:
 
 ```powershell
-python -m Tools.pythoc example\fibonacci.pyc --emit-c example\fibonacci.c
+python -m Tools.pythoc example\fibonacci.cpy -o example\fibonacci.exe
+.\example\fibonacci.exe
 ```
 
-A Pythoc `.pyc` file contains source text; it is not CPython bytecode and should be passed to the Pythoc compiler rather than run with `python program.pyc`. A native compiler is required for linking. Pythoc searches for `clang-cl`, `cl`, `clang`, and `gcc`. On Windows, it also detects Visual Studio C++ Build Tools and initializes their compiler environment automatically.
+The program prints `55`. To inspect the generated LLVM IR without linking:
+
+```powershell
+python -m Tools.pythoc example\fibonacci.cpy --emit-llvm example\fibonacci.ll
+```
+
+`.cpy` files contain Pythoc source code. They are not Python `.pyc` bytecode
+files and should be compiled with Pythoc, not run directly with CPython.
